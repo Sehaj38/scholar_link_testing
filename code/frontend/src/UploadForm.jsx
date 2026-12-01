@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
 import { api } from "./api";
+import PaperTopics from "./PaperTopics.jsx";
 
 export default function UploadForm({ token }) {
   const [title, setTitle] = useState("");
@@ -49,6 +50,7 @@ export default function UploadForm({ token }) {
       setError("Please choose a PDF file.");
       return;
     }
+    const form = e.currentTarget;
     setIsSubmitting(true);
     setError(null);
     setResult(null);
@@ -62,6 +64,7 @@ export default function UploadForm({ token }) {
       setAbstract("");
       setFile(null);
       setCoAuthors([]);
+      form.reset();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -130,13 +133,15 @@ export default function UploadForm({ token }) {
 
         {error && <p className="error">{error}</p>}
         {result && (
-          <p className="success">
-            Uploaded "{result.title}" — status: {result.status}
-          </p>
+          <div>
+            <p className="success" role="status">Uploaded "{result.title}".</p>
+            <PaperTopics key={result.id} paper={result} token={token} onUpdate={setResult} />
+          </div>
         )}
 
+        <p>When AI tagging is enabled, a text excerpt is sent to Groq to generate topic tags.</p>
         <button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? "Uploading..." : "Upload paper"}
+          {isSubmitting ? "Uploading and checking for tags…" : "Upload paper"}
         </button>
       </form>
     </div>

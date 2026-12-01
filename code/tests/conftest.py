@@ -104,7 +104,8 @@ def upload_dir(tmp_path, monkeypatch):
 
     d = tmp_path / "uploads"
     d.mkdir()
-    monkeypatch.setattr(settings, "UPLOAD_DIR", str(d))
+    monkeypatch.setattr(settings, 'GROQ_API_KEY', '')
+    monkeypatch.setattr(settings, 'UPLOAD_DIR', str(d))
     return d
 
 

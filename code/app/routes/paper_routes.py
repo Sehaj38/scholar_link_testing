@@ -6,13 +6,13 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.deps import get_current_user
-from app.core.exceptions import PaperFileMissingError, PaperNotFoundError
+from app.core.exceptions import PaperFileMissingError, PaperNotFoundError, PaperTaggingError
 from app.core.storage import UploadStorage
 from app.models.user import User
 from app.repositories.paper_repository import PaperRepository
 from app.repositories.topic_repository import TopicRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.paper import PaperOut, paper_to_out
+from app.schemas.paper import PaperOut, PaperSummary, paper_to_out, paper_to_summary
 from app.services.groq_service import GroqService
 from app.services.paper_service import PaperService
 
@@ -49,7 +49,7 @@ def _parse_co_author_ids(raw: str | None) -> list[uuid.UUID]:
 
 
 @router.post("", response_model=PaperOut, status_code=status.HTTP_201_CREATED)
-async def upload_paper(
+def upload_paper(
     title: str = Form(...),
     abstract: str = Form(...),
     co_author_ids: str | None = Form(None, description="Comma-separated user UUIDs"),
@@ -57,7 +57,7 @@ async def upload_paper(
     current_user: User = Depends(get_current_user),
     paper_service: PaperService = Depends(get_paper_service),
 ):
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     paper = paper_service.create_paper(
         uploader=current_user,
         title=title,
@@ -66,7 +66,22 @@ async def upload_paper(
         file_bytes=file_bytes,
         co_author_ids=_parse_co_author_ids(co_author_ids),
     )
-    return paper_to_out(paper)
+    if paper.topic_links:
+        return paper_to_out(paper)
+    if not paper_service.groq.is_configured:
+        return paper_to_out(paper, tagging_error="AI tagging requires a Groq API key.")
+    try:
+        return paper_to_out(paper_service.extract_text(paper.id))
+    except (PaperTaggingError, PaperFileMissingError) as exc:
+        return paper_to_out(paper, tagging_error=str(exc))
+
+
+@router.get("", response_model=list[PaperSummary])
+def list_my_papers(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return [paper_to_summary(paper) for paper in PaperRepository(db).list_by_uploader(current_user.id)]
 
 
 @router.get("/{paper_id}", response_model=PaperOut)
@@ -87,10 +102,13 @@ def extract_text(
     current_user: User = Depends(get_current_user),
     paper_service: PaperService = Depends(get_paper_service),
 ):
-    # Manual trigger for now -- Phase 3 wires this into the background job
-    # queue so it fires automatically when a paper enters `Processing`.
+    paper = paper_service.papers.get_by_id(paper_id)
+    if paper is None or paper.uploaded_by_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paper not found")
     try:
         return paper_to_out(paper_service.extract_text(paper_id))
+    except PaperTaggingError as exc:
+        return paper_to_out(paper, tagging_error=str(exc))
     except PaperNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PaperFileMissingError as exc:

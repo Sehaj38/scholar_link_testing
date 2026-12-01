@@ -51,6 +51,13 @@ export const api = {
     request(`/users/search?q=${encodeURIComponent(query)}`, {
       headers: { Authorization: `Bearer ${token}` },
     }),
+  myPapers: (token, signal) =>
+    request("/papers", { signal, headers: { Authorization: `Bearer ${token}` } }),
+  extractPaperTopics: (id, token) =>
+    request(`/papers/${id}/extract-text`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    }),
   uploadPaper: ({ title, abstract, file, coAuthorIds }, token) => {
     const formData = new FormData();
     formData.append("title", title);

@@ -4,7 +4,7 @@ the repository's job) and no HTTP/FastAPI concerns (that's the route's job).
 """
 import uuid
 
-from app.core.exceptions import PaperFileMissingError, PaperNotFoundError
+from app.core.exceptions import PaperFileMissingError, PaperNotFoundError, PaperTaggingError
 from app.core.storage import UploadStorage
 from app.models.paper import Paper
 from app.models.user import User
@@ -83,42 +83,29 @@ class PaperService:
 
     def extract_text(self, paper_id: uuid.UUID) -> Paper:
         paper = self.papers.get_by_id(paper_id)
-
         if paper is None:
-           raise PaperNotFoundError(f"No paper with id {paper_id}")
+            raise PaperNotFoundError(f"No paper with id {paper_id}")
 
-        if not paper.file_storage_key or not self.storage.exists(
-           paper.file_storage_key
-        ):
-           raise PaperFileMissingError(f"No stored file for paper {paper_id}")
+        if not paper.file_storage_key or not self.storage.exists(paper.file_storage_key):
+            raise PaperFileMissingError(f"No stored file for paper {paper_id}")
 
-        # 1. Read the stored PDF
-        file_bytes = self.storage.read(paper.file_storage_key)
+        try:
+            text = extract_pdf_text(self.storage.read(paper.file_storage_key)).replace("\x00", "")
+        except ValueError as exc:
+            raise PaperTaggingError("The saved file could not be read as a PDF.") from exc
 
-        # 2. Extract text from PDF
-        text = extract_pdf_text(file_bytes)
-
-        # 3. Save extracted text
         paper = self.papers.update_extracted_text(paper.id, text)
+        if not self.groq.is_configured:
+            raise PaperTaggingError("AI tagging requires a Groq API key.")
+        if not text.strip():
+            raise PaperTaggingError("This PDF has no selectable text to tag.")
 
-        # 4. Ask Groq for research topics
-        topics = self.groq.extract_topics(text)
+        names = {}
+        for topic in self.groq.extract_topics(text):
+            name = " ".join(topic.split())
+            names.setdefault(name.lower(), name)
+        if not names:
+            raise PaperTaggingError("Groq did not return usable topic tags. Try again.")
 
-        # 5. Save/link topics
-        for topic_name in topics:
-            normalized_name = " ".join(topic_name.lower().split())
-
-            topic = self.topics.get_by_normalized_name(normalized_name)
-
-            if topic is None:
-                topic = self.topics.create(
-                    name=topic_name,
-                    normalized_name=normalized_name,
-                )
-
-            self.topics.add_paper_link(
-                paper_id=paper.id,
-                topic_id=topic.id,
-            )
-
-        return self.papers.get_by_id(paper.id)
+        self.topics.add_paper_topics(paper, names)
+        return self.papers.get_by_id(paper_id)

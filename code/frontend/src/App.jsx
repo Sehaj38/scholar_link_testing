@@ -1,6 +1,7 @@
 import Messages from "./Messages.jsx";
 import AdminPortal from "./admin/AdminPortal.jsx";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import PaperTopics from "./PaperTopics.jsx";
 import { api } from "./api";
 import UploadForm from "./UploadForm.jsx";
 import "./App.css";
@@ -243,7 +244,7 @@ function StatCard({ label, value, change, description, icon }) {
    PAPER CARD
 ========================================================= */
 
-function PaperCard({ paper }) {
+function PaperCard({ paper, token, onUpdate }) {
   return (
     <article className="paper-card">
       <div className="paper-card-main">
@@ -252,6 +253,7 @@ function PaperCard({ paper }) {
         <h3>{paper.title}</h3>
 
         <p>{paper.abstract}</p>
+        {token && <PaperTopics paper={paper} token={token} onUpdate={onUpdate} />}
 
         <div className="paper-meta">
           <div className="paper-authors">
@@ -280,7 +282,7 @@ function PaperCard({ paper }) {
         </div>
       </div>
 
-      <div className="paper-card-side">
+      {!token && <div className="paper-card-side">
         <span className="paper-status">{paper.status}</span>
 
         <div className="paper-views">
@@ -291,7 +293,7 @@ function PaperCard({ paper }) {
         <button className="paper-open">
           View paper <span>→</span>
         </button>
-      </div>
+      </div>}
     </article>
   );
 }
@@ -466,7 +468,32 @@ function Dashboard({ user, setActivePage }) {
    PAPERS PAGE
 ========================================================= */
 
-function PapersPage({ setActivePage }) {
+function PapersPage({ setActivePage, token }) {
+  const [papers, setPapers] = useState(null);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.myPapers(token, controller.signal)
+      .then(setPapers)
+      .catch((err) => {
+        if (!controller.signal.aborted) setError(err.message);
+      });
+    return () => controller.abort();
+  }, [token]);
+
+  const search = query.trim().toLowerCase();
+  const visiblePapers = papers?.filter((paper) =>
+    [paper.title, paper.abstract, ...paper.topics].some((value) =>
+      value.toLowerCase().includes(search)
+    )
+  );
+
+  function updatePaper(updated) {
+    setPapers((current) => current.map((paper) => paper.id === updated.id ? updated : paper));
+  }
+
   return (
     <div className="page-content">
       <section className="page-header">
@@ -474,8 +501,7 @@ function PapersPage({ setActivePage }) {
           <span className="eyebrow">RESEARCH LIBRARY</span>
           <h1>My Papers</h1>
           <p>
-            Manage your research publications and track their
-            engagement.
+            View your uploads and their topic tags.
           </p>
         </div>
 
@@ -490,15 +516,27 @@ function PapersPage({ setActivePage }) {
       <div className="library-toolbar">
         <div className="search-box">
           <span>⌕</span>
-          <input placeholder="Search your papers..." />
+          <input aria-label="Search your papers" placeholder="Search your papers..."
+            value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>
-
-        <button className="filter-button">All papers⌄</button>
       </div>
 
       <div className="paper-list full-list">
-        {mockPapers.map((paper) => (
-          <PaperCard paper={paper} key={paper.id} />
+        {error && <p role="alert">{error}</p>}
+        {!papers && !error && <p role="status">Loading papers…</p>}
+        {papers?.length === 0 && <p>No papers uploaded yet.</p>}
+        {papers?.length > 0 && visiblePapers.length === 0 && <p>No matching papers.</p>}
+        {visiblePapers?.map((paper) => (
+          <PaperCard
+            key={paper.id}
+            paper={{
+              ...paper,
+              authors: paper.authors.map((author) => author.full_name),
+              date: new Date(paper.created_at).toLocaleDateString(),
+            }}
+            token={token}
+            onUpdate={updatePaper}
+          />
         ))}
       </div>
     </div>
@@ -1043,7 +1081,7 @@ export default function App() {
           )}
 
           {activePage === "papers" && (
-            <PapersPage setActivePage={setActivePage} />
+            <PapersPage setActivePage={setActivePage} token={token} />
           )}
 
           {activePage === "researchers" && (

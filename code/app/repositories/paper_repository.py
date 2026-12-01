@@ -6,23 +6,32 @@ PaperRepository: the only place issuing SQLAlchemy queries against
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, defer, selectinload
 
 from app.core.enums import PaperStatus
 from app.models.paper import Paper, PaperAuthor
+from app.models.topic import PaperTopic
 
 
 class PaperRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def _with_authors(self):
+    def _with_details(self):
         return self.db.query(Paper).options(
-            selectinload(Paper.authors).selectinload(PaperAuthor.user)
+            selectinload(Paper.authors).selectinload(PaperAuthor.user),
+            selectinload(Paper.topic_links).selectinload(PaperTopic.topic),
         )
 
     def get_by_id(self, paper_id: uuid.UUID) -> Paper | None:
-        return self._with_authors().filter(Paper.id == paper_id).first()
+        return self._with_details().filter(Paper.id == paper_id).first()
+
+    def list_by_uploader(self, user_id: uuid.UUID) -> list[Paper]:
+        return (
+            self._with_details().options(defer(Paper.extracted_text))
+            .filter(Paper.uploaded_by_id == user_id)
+            .order_by(Paper.created_at.desc(), Paper.id).all()
+        )
 
     def find_recent_by_uploader_and_title(
         self, uploaded_by_id: uuid.UUID, title: str, window_seconds: int
@@ -33,7 +42,7 @@ class PaperRepository:
         a DB-specific datetime function) so it behaves the same on SQLite
         (tests) and Postgres (real deployments)."""
         candidate = (
-            self._with_authors()
+            self._with_details()
             .filter(Paper.uploaded_by_id == uploaded_by_id, Paper.title == title)
             .order_by(Paper.created_at.desc())
             .first()

@@ -4,6 +4,7 @@ alongside the implementation in app/services/paper_service.py,
 app/repositories/paper_repository.py, and app/routes/paper_routes.py.
 """
 import io
+import uuid
 
 from app.core.enums import PaperStatus
 from tests.conftest import make_pdf_bytes
@@ -193,3 +194,63 @@ def test_search_users_for_coauthor_tagging(client, upload_dir, make_user):
 def test_search_users_requires_authentication(client, upload_dir):
     resp = client.get("/users/search", params={"q": "a"})
     assert resp.status_code == 401
+
+def test_configured_upload_generates_and_lists_saved_tags(client, upload_dir, monkeypatch):
+    from app.core.config import settings
+    from app.services.groq_service import GroqService
+
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
+    provider_calls = []
+
+    def extract_topics(self, text):
+        provider_calls.append(text)
+        return ["Graph   Learning", "graph learning", "Network Analysis"]
+
+    monkeypatch.setattr(GroqService, "extract_topics", extract_topics)
+    token, _ = _register_and_login(client)
+    saved = _upload(client, token, title="Tagged Research")
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["topics"] == ["Graph Learning", "Network Analysis"]
+    assert saved.json()["tagging_error"] is None
+    assert "Hello ScholarLink" in provider_calls[0]
+
+    repeated = _upload(client, token, title="Tagged Research")
+    assert repeated.json()["id"] == saved.json()["id"]
+    assert len(provider_calls) == 1
+
+    headers = {"Authorization": f"Bearer {token}"}
+    papers = client.get("/papers", headers=headers).json()
+    assert [paper["id"] for paper in papers] == [saved.json()["id"]]
+    assert papers[0]["topics"] == saved.json()["topics"]
+    assert "extracted_text" not in papers[0]
+
+
+def test_tagging_failure_keeps_upload_available_for_retry(client, upload_dir, monkeypatch):
+    from app.core.config import settings
+    from app.core.exceptions import PaperTaggingError
+    from app.services.groq_service import GroqService
+
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
+
+    def unavailable(self, text):
+        raise PaperTaggingError("Try again later.")
+
+    monkeypatch.setattr(GroqService, "extract_topics", unavailable)
+    token, _ = _register_and_login(client)
+    saved = _upload(client, token)
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["topics"] == []
+    assert saved.json()["tagging_error"] == "Try again later."
+
+    paper_id = saved.json()["id"]
+    retry_url = f"/papers/{paper_id}/extract-text"
+    other_token, _ = _register_and_login(client, email="other@university.edu")
+    other = {"Authorization": f"Bearer {other_token}"}
+    assert client.get("/papers", headers=other).json() == []
+    assert client.post(retry_url, headers=other).status_code == 404
+
+    monkeypatch.setattr(GroqService, "extract_topics", lambda self, text: ["Research methods"])
+    retry = client.post(retry_url, headers={"Authorization": f"Bearer {token}"})
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["topics"] == ["Research methods"]
+    assert retry.json()["tagging_error"] is None

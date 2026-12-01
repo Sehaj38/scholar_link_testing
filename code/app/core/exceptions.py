@@ -30,5 +30,9 @@ class PaperNotFoundError(DomainError):
     pass
 
 
+class PaperTaggingError(DomainError):
+    pass
+
+
 class PaperFileMissingError(DomainError):
     pass

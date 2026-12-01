@@ -2577,3 +2577,10 @@ textarea {
     flex-wrap: wrap;
   }
 }
+.paper-topics {
+  margin: 10px 0;
+}
+
+.paper-topics .chips {
+  padding: 0;
+}
