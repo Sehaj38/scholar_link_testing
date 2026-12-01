@@ -20,9 +20,9 @@ def _register_and_login(client, email="uploader@university.edu", password="passw
     return login.json()["access_token"], login.json()["user"]["id"]
 
 
-def _upload(client, token, title="My Paper", abstract="An abstract.", filename="paper.pdf", co_author_ids=None, pdf_bytes=None):
+def _upload(client, token, title="My Paper", abstract="An abstract.", filename="paper.pdf", co_author_ids=None, pdf_bytes=None, generate_topics=True):
     headers = {"Authorization": f"Bearer {token}"}
-    data = {"title": title, "abstract": abstract}
+    data = {"title": title, "abstract": abstract, "generate_topics": str(generate_topics).lower()}
     if co_author_ids:
         data["co_author_ids"] = ",".join(str(i) for i in co_author_ids)
     files = {"file": (filename, io.BytesIO(pdf_bytes or make_pdf_bytes()), "application/pdf")}
@@ -212,6 +212,7 @@ def test_configured_upload_generates_and_lists_saved_tags(client, upload_dir, mo
     assert saved.status_code == 201, saved.text
     assert saved.json()["topics"] == ["Graph Learning", "Network Analysis"]
     assert saved.json()["tagging_error"] is None
+    assert saved.json()["status"] == "published"
     assert "Hello ScholarLink" in provider_calls[0]
 
     repeated = _upload(client, token, title="Tagged Research")
@@ -254,3 +255,33 @@ def test_tagging_failure_keeps_upload_available_for_retry(client, upload_dir, mo
     assert retry.status_code == 200, retry.text
     assert retry.json()["topics"] == ["Research methods"]
     assert retry.json()["tagging_error"] is None
+    assert retry.json()["status"] == "published"
+
+
+def test_upload_can_save_before_tagging(client, upload_dir, monkeypatch):
+    from app.core.config import settings
+    from app.services.groq_service import GroqService
+
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
+    provider_calls = []
+
+    def extract_topics(self, text):
+        provider_calls.append(text)
+        return ["Research methods"]
+
+    monkeypatch.setattr(GroqService, "extract_topics", extract_topics)
+    token, _ = _register_and_login(client)
+    upload = _upload(client, token, generate_topics=False)
+    assert upload.status_code == 201, upload.text
+    paper = upload.json()
+    assert paper["status"] == "processing"
+    assert paper["topics"] == []
+    assert provider_calls == []
+
+    tagged = client.post(
+        f'/papers/{paper["id"]}/extract-text', headers={"Authorization": f"Bearer {token}"}
+    )
+    assert tagged.status_code == 200, tagged.text
+    assert tagged.json()["status"] == "published"
+    assert tagged.json()["topics"] == ["Research methods"]
+    assert len(provider_calls) == 1

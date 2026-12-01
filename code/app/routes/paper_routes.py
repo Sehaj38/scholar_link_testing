@@ -54,6 +54,7 @@ def upload_paper(
     abstract: str = Form(...),
     co_author_ids: str | None = Form(None, description="Comma-separated user UUIDs"),
     file: UploadFile = File(...),
+    generate_topics: bool = Form(True),
     current_user: User = Depends(get_current_user),
     paper_service: PaperService = Depends(get_paper_service),
 ):
@@ -66,7 +67,7 @@ def upload_paper(
         file_bytes=file_bytes,
         co_author_ids=_parse_co_author_ids(co_author_ids),
     )
-    if paper.topic_links:
+    if not generate_topics or paper.topic_links:
         return paper_to_out(paper)
     if not paper_service.groq.is_configured:
         return paper_to_out(paper, tagging_error="AI tagging requires a Groq API key.")

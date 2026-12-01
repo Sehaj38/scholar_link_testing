@@ -10,6 +10,7 @@ export default function UploadForm({ token }) {
   const [coAuthorResults, setCoAuthorResults] = useState([]);
   const [coAuthors, setCoAuthors] = useState([]); // [{id, full_name, email}]
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isTagging, setIsTagging] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const searchDebounce = useRef(null);
@@ -45,7 +46,7 @@ export default function UploadForm({ token }) {
     // Client-side submit lock: an accidental double-click on the submit
     // button (or a slow network causing a re-click) can't fire a second
     // request while one is already in flight.
-    if (isSubmitting) return;
+    if (isSubmitting || isTagging) return;
     if (!file) {
       setError("Please choose a PDF file.");
       return;
@@ -54,8 +55,9 @@ export default function UploadForm({ token }) {
     setIsSubmitting(true);
     setError(null);
     setResult(null);
+    let paper;
     try {
-      const paper = await api.uploadPaper(
+      paper = await api.uploadPaper(
         { title, abstract, file, coAuthorIds: coAuthors.map((c) => c.id) },
         token
       );
@@ -67,8 +69,20 @@ export default function UploadForm({ token }) {
       form.reset();
     } catch (err) {
       setError(err.message);
+      return;
     } finally {
       setIsSubmitting(false);
+    }
+
+    if (paper.topics?.length) return;
+    setIsTagging(true);
+    try {
+      setResult(await api.extractPaperTopics(paper.id, token));
+    } catch (err) {
+      const message = err.name === "TimeoutError" ? "Tagging took too long. Try again." : err.message;
+      setResult({ ...paper, tagging_error: message });
+    } finally {
+      setIsTagging(false);
     }
   };
 
@@ -135,13 +149,15 @@ export default function UploadForm({ token }) {
         {result && (
           <div>
             <p className="success" role="status">Uploaded "{result.title}".</p>
-            <PaperTopics key={result.id} paper={result} token={token} onUpdate={setResult} />
+            {isTagging ? <p role="status">Generating topic tags…</p> : (
+              <PaperTopics key={result.id} paper={result} token={token} onUpdate={setResult} />
+            )}
           </div>
         )}
 
         <p>When AI tagging is enabled, a text excerpt is sent to Groq to generate topic tags.</p>
-        <button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? "Uploading and checking for tags…" : "Upload paper"}
+        <button type="submit" disabled={isSubmitting || isTagging}>
+          {isSubmitting ? "Uploading PDF…" : "Upload paper"}
         </button>
       </form>
     </div>

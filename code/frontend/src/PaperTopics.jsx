@@ -12,7 +12,7 @@ export default function PaperTopics({ paper, token, onUpdate }) {
     try {
       onUpdate(await api.extractPaperTopics(paper.id, token));
     } catch (err) {
-      setError(err.message);
+      setError(err.name === "TimeoutError" ? "Tagging took too long. Try again." : err.message);
     } finally {
       setBusy(false);
     }
@@ -20,7 +20,7 @@ export default function PaperTopics({ paper, token, onUpdate }) {
 
   return (
     <div className="paper-topics">
-      {paper.topics.length > 0 ? (
+      {paper.topics?.length > 0 ? (
         <ul className="chips" aria-label="AI-generated topic tags">
           {paper.topics.map((topic) => <li className="chip" key={topic}>{topic}</li>)}
         </ul>

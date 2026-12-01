@@ -56,6 +56,7 @@ export const api = {
   extractPaperTopics: (id, token) =>
     request(`/papers/${id}/extract-text`, {
       method: "POST",
+      signal: AbortSignal.timeout(30_000),
       headers: { Authorization: `Bearer ${token}` },
     }),
   uploadPaper: ({ title, abstract, file, coAuthorIds }, token) => {
@@ -64,6 +65,7 @@ export const api = {
     formData.append("abstract", abstract);
     if (coAuthorIds?.length) formData.append("co_author_ids", coAuthorIds.join(","));
     formData.append("file", file);
+    formData.append("generate_topics", "false");
     return upload("/papers", formData, token);
   },
 };

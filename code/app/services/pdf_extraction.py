@@ -14,7 +14,11 @@ def extract_pdf_text(file_bytes: bytes) -> str:
         raise ValueError("Could not read file as a PDF") from exc
 
     try:
+        if doc.needs_pass:
+            raise ValueError("The PDF is password protected")
         pages_text = [page.get_text() for page in doc]
+    except RuntimeError as exc:
+        raise ValueError("Could not read PDF text") from exc
     finally:
         doc.close()
 

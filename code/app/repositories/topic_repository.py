@@ -1,6 +1,7 @@
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.enums import PaperStatus
 from app.models.paper import Paper
 from app.models.topic import PaperTopic, Topic
 
@@ -29,4 +30,5 @@ class TopicRepository:
                     topic = self.db.query(Topic).filter_by(normalized_name=normalized_name).one()
             if topic.id not in existing_ids:
                 self.db.add(PaperTopic(paper_id=paper.id, topic_id=topic.id))
+        paper.status = PaperStatus.PUBLISHED
         self.db.commit()
